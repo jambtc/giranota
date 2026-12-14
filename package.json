@@ -2,6 +2,7 @@
   "name": "giranota",
   "version": "3.0.0-dev.0",
   "private": true,
+  "license": "GPL-3.0-or-later",
   "type": "module",
   "engines": {
     "node": "^22.13.0 || >=24"

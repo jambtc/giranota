@@ -33,3 +33,7 @@ Spartiti MXL con [OpenSheetMusicDisplay](https://github.com/opensheetmusicdispla
 ## Google Drive opzionale
 
 Per attivare i trasferimenti configura un client OAuth web con Drive API abilitata e origine JavaScript autorizzata uguale all'indirizzo da cui apri l'app, per esempio `http://localhost:4173`. Inserisci solo l’ID pubblico in `.env.local` come `VITE_GOOGLE_CLIENT_ID=…`, ricostruisci e apri l’origine autorizzata. Non aggiungere segreti al frontend. La libreria Google viene caricata su richiesta. Il permesso [drive.appdata](https://developers.google.com/workspace/drive/api/guides/appdata) limita i backup allo spazio dell’app. Senza configurazione restano disponibili biblioteca e backup ZIP locali.
+
+## Licenza
+
+GiraNota è distribuito con licenza GPL-3.0-or-later: vedi [LICENSE](LICENSE). Le licenze dei componenti di terze parti sono in `public/audio` e `public/licenses`.
