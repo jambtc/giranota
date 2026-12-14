@@ -1,0 +1,40 @@
+{
+  "name": "giranota",
+  "version": "3.0.0-dev.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^22.13.0 || >=24"
+  },
+  "scripts": {
+    "dev": "node scripts/pdf-assets.mjs && node scripts/soundfont-parts.mjs && vite",
+    "build": "node scripts/pdf-assets.mjs && node scripts/soundfont-parts.mjs && tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "playwright test"
+  },
+  "dependencies": {
+    "fflate": "0.8.3",
+    "midi-file": "1.2.4",
+    "opensheetmusicdisplay": "3.0.0",
+    "pdfjs-dist": "6.5.438",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "spessasynth_core": "4.4.16",
+    "spessasynth_lib": "4.4.13"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.2",
+    "vite-plugin-pwa": "2.0.0"
+  },
+  "overrides": {
+    "workbox-build": {
+      "glob": "15.0.3"
+    }
+  }
+}

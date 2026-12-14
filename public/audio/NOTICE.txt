@@ -1,0 +1,13 @@
+GiraNota audio components
+
+SpessaSynth by Spessasus. Apache-2.0.
+https://github.com/spessasus/spessasynth_lib
+spessasynth_lib 4.4.13
+spessasynth_core 4.4.16
+See spessasynth-license.txt.
+
+GeneralUser GS 2.0.3 by S. Christian Collins. License v2.0.
+https://github.com/mrbumpy409/GeneralUser-GS
+Revision 684543d5e5efaef08d02be50dcda8d552478fa60.
+SHA-256 9575028c7a1f589f5770fccc8cff2734566af40cd26ed836944e9a5152688cfe
+See generaluser-license.txt.
