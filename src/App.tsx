@@ -13,7 +13,7 @@ import { t } from './messages'
 import { PageTimingEditor } from './PageTimingEditor'
 import { defaultPageTiming, parsePageTiming, type PageTiming } from './timing'
 
-type Score = OpenScore & { id?: string; bpm?: number; name: string; performanceKey: string; notes: string }
+type Score = OpenScore & { id?: string; bpm?: number; muted?: number[]; name: string; performanceKey: string; notes: string }
 type OpenScore = Awaited<ReturnType<typeof openDocument>>
 function suggestedKey(document: OpenScore) {
   const song = document.kind === 'mxl' ? document.mxl.midi : document.kind === 'midi' ? document.midi : undefined
@@ -248,7 +248,7 @@ function App() {
 
       try {
         const stored = await saveScore({ ...original, performanceKey })
-        setScore({ ...document, id: stored.id, bpm: stored.bpm, name: stored.name, performanceKey: stored.performanceKey, notes: stored.notes })
+        setScore({ ...document, id: stored.id, bpm: stored.bpm, muted: stored.muted, name: stored.name, performanceKey: stored.performanceKey, notes: stored.notes })
         if (document.kind === 'pdf' && stored.pageTiming) {
           try { setPageTiming(parsePageTiming(stored.pageTiming, document.pdf.numPages)) } catch {
             // Invalid local settings must not prevent reading the original PDF.
@@ -497,8 +497,8 @@ function App() {
 
           {busy && !score.id && (score.kind === 'mxl' || score.kind === 'midi') ? <p role="status">{t('loading')}</p>
             : score.kind === 'link' ? <OnlineMusic link={score.link} />
-            : score.kind === 'mxl' ? <MxlReader key={score.id ?? score.name} score={score.mxl} tempo={score} />
-            : score.kind === 'midi' ? <MidiReader key={score.id ?? score.name} song={score.midi} tempo={score} /> : <>
+            : score.kind === 'mxl' ? <MxlReader key={score.id ?? score.name} score={score.mxl} settings={score} />
+            : score.kind === 'midi' ? <MidiReader key={score.id ?? score.name} song={score.midi} settings={score} /> : <>
           <section className="stage" aria-label={t('score')} ref={stage}>
             {[page, page + 1].filter(number => number <= pageCount).map(number => (
               <PdfPage key={`${score.pdf.fingerprints[0]}-${number}`}

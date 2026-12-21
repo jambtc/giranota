@@ -5,7 +5,8 @@ import type { OpenSheetMusicDisplay, MusicPartManagerIterator } from 'opensheetm
 import { parseSong } from './midi/timeline'
 import type { MidiDocument } from './midi/open'
 
-export type MxlDocument = { xml: string; midi: MidiDocument; measures: number; steps: { time: number; measure: number }[] }
+// parts holds the score's part names, indexed by MIDI channel.
+export type MxlDocument = { xml: string; midi: MidiDocument; measures: number; parts: string[]; steps: { time: number; measure: number }[] }
 const maxXml = 8 * 1024 * 1024
 const invalid = () => new Error('badMxl')
 
@@ -222,7 +223,9 @@ export async function openMxl(blob: Blob): Promise<MxlDocument> {
         result.midi.armature = fifths
         if (mode) result.midi.keySignature = { key: fifths, scale: mode === 'minor' ? 1 : 0 }
       }
-      return { xml: text, ...result, measures: display.Sheet.SourceMeasures.length }
+      const parts = display.Sheet.Instruments.map(instrument =>
+        String(instrument.Name ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60))
+      return { xml: text, ...result, parts, measures: display.Sheet.SourceMeasures.length }
     } finally { display.clear() }
   } catch { throw invalid() }
 }

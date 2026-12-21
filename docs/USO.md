@@ -111,7 +111,7 @@ Tocca un grafico per aprire i brani del formato scelto. Combina PDF, MID, KAR e 
 
 Apri **Analisi tonalità** nel lettore MIDI, KAR o MXL per confrontare armatura, dichiarazione iniziale e stima dalle note. La stima tiene conto di durate, registro basso e conclusione del brano. Se incerta, al primo import viene usata la dichiarazione disponibile. Le tonalità già salvate restano invariate. Correggile con **Modifica dettagli**. La correzione non traspone il suono.
 
-Nel lettore MIDI/KAR apri **Strumenti** e togli la spunta ai canali da escludere. Ogni canale mostra famiglia sonora e numero di programma General MIDI. Parti sullo stesso canale vengono silenziate insieme. Testo, posizione e file restano invariati. Riaprendo il brano tutti i canali tornano attivi.
+Nel lettore MIDI, KAR, MXL o MusicXML apri **Strumenti** e togli la spunta agli strumenti da escludere. Nei MIDI e KAR ogni canale mostra famiglia sonora e numero di programma General MIDI. Negli spartiti MXL e MusicXML compare il nome della parte scritto nello spartito. Parti sullo stesso canale vengono silenziate insieme. Testo, cursore, posizione, BPM e file restano invariati. GiraNota salva subito la scelta per quel brano, anche offline: riaprendolo ritrovi gli stessi strumenti spenti. Rimetti la spunta a tutti per tornare alla situazione iniziale. Il backup include gli strumenti esclusi.
 
 ## Google Drive opzionale
 
