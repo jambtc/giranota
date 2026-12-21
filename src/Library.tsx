@@ -74,7 +74,7 @@ function LibraryItem({ item, busy, onOpen, onSave, onDelete }: {
         <>
           <span className="format-badge">{item.format === 'youtube' ? 'YouTube' : item.format === 'spotify' ? 'Spotify' : item.format?.toUpperCase()}</span>
           <button type="button" className="score-link" disabled={busy || pending} onClick={() => onOpen(item.id)}>
-            {item.online ? item.name : item.name.replace(/\.(?:midi?|kar|pdf|mxl)$/i, '') || item.name}
+            {item.online ? item.name : item.name.replace(/\.(?:midi?|kar|pdf|mxl|musicxml|xml)$/i, '') || item.name}
           </button>
           {item.online && <span className="connection-badge">{t('onlineRequired')}</span>}
           {item.performanceKey && <p className="key-label">{t('performanceKey')} · {item.performanceKey}</p>}

@@ -1,7 +1,7 @@
 import { midiWorker, openMidi } from './midi/open'
 import { linkPrefix, linkMime } from './links'
 import { Zip, ZipPassThrough } from 'fflate'
-import { listScores, listSetlists, openDocument, readScore, sourceFormat, validBpm, type Setlist, type StoredScore } from './score'
+import { listScores, listSetlists, openDocument, readScore, sourceFormat, validBpm, validMuted, type Setlist, type StoredScore } from './score'
 import { parsePageTiming, type PageTiming } from './timing'
 
 declare const __APP_VERSION__: string
@@ -35,6 +35,7 @@ type ManifestScore = {
   size: number
   sha256: string
   bpm?: number
+  muted?: number[]
   pageTiming?: PageTiming
 }
 type Manifest = { scores: ManifestScore[]; setlists: Setlist[] }
@@ -96,6 +97,7 @@ export async function exportBackup(onProgress: Progress, signal: AbortSignal) {
           id: item.id, type, name: item.name, performanceKey: item.performanceKey, notes: item.notes,
           file, size: data.byteLength, sha256: await sha256(buffer),
           ...(stored.bpm !== undefined ? { bpm: stored.bpm } : {}),
+          ...((type === 'midi' || type === 'mxl') && stored.muted?.length ? { muted: stored.muted } : {}),
           ...(type === 'pdf' && stored.pageTiming ? { pageTiming: parsePageTiming(stored.pageTiming) } : {}),
         })
         const entry = new ZipPassThrough(file)
@@ -229,6 +231,8 @@ function validateManifest(value: unknown): Manifest {
     files.add(file)
     const bpm = score.bpm
     if (bpm !== undefined && ((type !== 'midi' && type !== 'mxl') || typeof bpm !== 'number' || !Number.isSafeInteger(bpm))) throw invalid()
+    const muted = score.muted
+    if (muted !== undefined && ((type !== 'midi' && type !== 'mxl') || !validMuted(muted) || !muted.length)) throw invalid()
     let pageTiming: PageTiming | undefined
     if (score.pageTiming !== undefined) {
       if (type !== 'pdf') throw invalid()
@@ -240,6 +244,7 @@ function validateManifest(value: unknown): Manifest {
       performanceKey: text(score.performanceKey, 0, 40),
       notes: text(score.notes, 0, 4000),
       ...(bpm !== undefined ? { bpm } : {}),
+      ...(muted !== undefined ? { muted } : {}),
       ...(pageTiming ? { pageTiming } : {}),
     } satisfies ManifestScore
   })
@@ -289,10 +294,13 @@ export async function prepareRestore(file: Blob, onProgress: Progress, signal: A
           worker ??= midiWorker()
           const song = await openMidi(input, worker)
           if (score.bpm !== undefined && !validBpm(score.bpm, song.initialBpm)) throw invalid()
+          if (score.muted && !validMuted(score.muted, song.channels.map(({ channel }) => channel))) throw invalid()
         } else {
           const document = await openDocument({ blob: input, name: 'backup.pdf' })
           try {
             if (score.bpm !== undefined && (document.kind !== 'mxl' || !validBpm(score.bpm, document.mxl.midi.initialBpm))) throw invalid()
+            if (score.muted && (document.kind !== 'mxl' ||
+              !validMuted(score.muted, document.mxl.midi.channels.map(({ channel }) => channel)))) throw invalid()
             if (score.pageTiming && document.kind === 'pdf') parsePageTiming(score.pageTiming, document.pdf.numPages)
           } finally {
             await document.dispose().catch(() => undefined)
@@ -305,6 +313,7 @@ export async function prepareRestore(file: Blob, onProgress: Progress, signal: A
       const format = await sourceFormat({ blob, name: score.file })
       scores.push({ id: score.id, name: score.name, performanceKey: score.performanceKey, notes: score.notes, blob, format,
         ...(score.bpm !== undefined ? { bpm: score.bpm } : {}),
+        ...(score.muted ? { muted: score.muted } : {}),
         ...(score.pageTiming ? { pageTiming: score.pageTiming } : {}) })
       bytes += score.size
       onProgress(index + 1, manifest.scores.length)

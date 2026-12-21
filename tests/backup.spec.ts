@@ -183,6 +183,17 @@ test('rejects damaged or crafted backups without changing the library', async ({
       }
     }), 'Impossibile verificare il brano 3 (Study). La biblioteca non è stata modificata.'],
     ['compressed entry', backupZip((_, files) => { files['files/0001.pdf'] = [new Uint8Array(pdf), { level: 9 }] })],
+    ['instruments on a PDF', backupZip(manifest => { firstScore(manifest).muted = [0] })],
+    ['repeated instrument', backupZip((manifest, files) => {
+      files['files/0002.mid'] = [new Uint8Array(midi), { level: 0 }]
+      ;(manifest.scores as unknown[]).push({ id: 'midi-parts', type: 'midi', file: 'files/0002.mid', name: 'Study',
+        performanceKey: '', notes: '', size: midi.length, sha256: sha(midi), muted: [0, 0] })
+    })],
+    ['instrument missing from the song', backupZip((manifest, files) => {
+      files['files/0002.mid'] = [new Uint8Array(midi), { level: 0 }]
+      ;(manifest.scores as unknown[]).push({ id: 'midi-parts', type: 'midi', file: 'files/0002.mid', name: 'Study',
+        performanceKey: '', notes: '', size: midi.length, sha256: sha(midi), muted: [15] })
+    }), 'Impossibile verificare il brano 2 (Study). La biblioteca non è stata modificata.'],
   ]
 
   await page.goto('/')
