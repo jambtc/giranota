@@ -2,7 +2,7 @@ import { keySignatureLabel } from './music'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { MidiDocument } from './midi/open'
 import { createAudioPlayer, type MidiAudioPlayer } from './midi/audio'
-import { updateBpm, validBpm } from './score'
+import { updateBpm, updateMuted, validBpm } from './score'
 import { t } from './messages'
 
 const gm = ['Piano', 'Chromatic percussion', 'Organ', 'Guitar', 'Bass', 'Strings', 'Ensemble', 'Brass',
@@ -12,17 +12,26 @@ function timestamp(seconds: number) {
   return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
 }
 
-export type SongTempo = { id?: string; bpm?: number }
+export type SongSettings = { id?: string; bpm?: number; muted?: number[] }
 
-export function MidiReader({ song, renderScore, tempo }: { song: MidiDocument; tempo: SongTempo; renderScore?: (position: number) => ReactNode }) {
+// Saved channels that the song no longer contains are ignored.
+function savedMuted(song: MidiDocument, settings: SongSettings) {
+  const present = song.channels.map(({ channel }) => channel)
+  return Array.isArray(settings.muted) ? settings.muted.filter(channel => present.includes(channel)) : []
+}
+
+export function MidiReader({ song, renderScore, settings, partNames }: {
+  song: MidiDocument; settings: SongSettings; partNames?: string[]; renderScore?: (position: number) => ReactNode
+}) {
   const [position, setPosition] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [audioEnabled, setAudioEnabled] = useState(true)
   const [loadingAudio, setLoadingAudio] = useState(false)
   const [audioError, setAudioError] = useState(false)
   const fifths = song.armature ?? song.keySignature?.key
-  const [muted, setMuted] = useState<number[]>([])
-  const savedBpm = validBpm(tempo.bpm, song.initialBpm) ? tempo.bpm : song.initialBpm
+  const [muted, setMuted] = useState<number[]>(() => savedMuted(song, settings))
+  const [partsError, setPartsError] = useState(false)
+  const savedBpm = validBpm(settings.bpm, song.initialBpm) ? settings.bpm : song.initialBpm
   const [bpm, setBpm] = useState(savedBpm)
   const [tempoError, setTempoError] = useState(false)
   const [draft, setDraft] = useState<string>()
@@ -53,7 +62,8 @@ export function MidiReader({ song, renderScore, tempo }: { song: MidiDocument; t
 
   useEffect(() => {
     scrubbing.current = false
-    setMuted([])
+    setMuted(savedMuted(song, settings))
+    setPartsError(false)
     setTempoError(false)
     setDraft(undefined)
     setPosition(0)
@@ -64,6 +74,7 @@ export function MidiReader({ song, renderScore, tempo }: { song: MidiDocument; t
       audio.current?.dispose()
       audio.current = undefined
     }
+    // Saved settings apply when a song opens; later changes are kept locally.
   }, [song])
 
   useEffect(() => { setBpm(savedBpm) }, [savedBpm, song])
@@ -73,8 +84,17 @@ export function MidiReader({ song, renderScore, tempo }: { song: MidiDocument; t
     if (!validBpm(value, song.initialBpm)) return
     setBpm(value)
     setTempoError(false)
-    if (!tempo.id) { setTempoError(true); return }
-    void updateBpm(tempo.id, value, song.initialBpm).catch(() => setTempoError(true))
+    if (!settings.id) { setTempoError(true); return }
+    void updateBpm(settings.id, value, song.initialBpm).catch(() => setTempoError(true))
+  }
+
+  function changeMuted(channel: number, silent: boolean) {
+    const next = silent ? [...muted, channel].sort((a, b) => a - b) : muted.filter(value => value !== channel)
+    setMuted(next)
+    audio.current?.mute(channel, silent)
+    setPartsError(false)
+    if (!settings.id) { setPartsError(true); return }
+    void updateMuted(settings.id, next).catch(() => setPartsError(true))
   }
 
   useEffect(() => {
@@ -158,16 +178,13 @@ export function MidiReader({ song, renderScore, tempo }: { song: MidiDocument; t
     <section className="midi-reader" aria-label={t(renderScore ? 'mxlScore' : 'lyrics')}>
       <div className="music-tools">
         <p className="midi-mode">{t(renderScore ? 'mxlPlayback' : audioEnabled ? 'audioMode' : 'lyricsMode')}</p>
-        {!renderScore && song.channels.length > 0 && <details name="music-tools">
+        {song.channels.length > 0 && <details name="music-tools">
           <summary>{t('parts')}{muted.length > 0 && ' · ' + (song.channels.length - muted.length) + '/' + song.channels.length}</summary>
           <div className="part-panel">{song.channels.map(({ channel, programs }) => (
             <label key={channel}><input type="checkbox" checked={!muted.includes(channel)} disabled={loadingAudio}
-              onChange={event => {
-                const silent = !event.target.checked
-                setMuted(silent ? [...muted, channel] : muted.filter(value => value !== channel))
-                audio.current?.mute(channel, silent)
-              }} />
-              {t('channel', { number: channel + 1 })} · {channel === 9 ? t('drums') : programs.map(program => gm[program >> 3] + ' ' + (program + 1)).join(', ')}
+              onChange={event => changeMuted(channel, !event.target.checked)} />
+              {partNames?.[channel] || <>{t('channel', { number: channel + 1 })} · {channel === 9 ? t('drums')
+                : programs.map(program => gm[program >> 3] + ' ' + (program + 1)).join(', ')}</>}
             </label>
           ))}</div>
         </details>}
@@ -180,6 +197,7 @@ export function MidiReader({ song, renderScore, tempo }: { song: MidiDocument; t
         </details>
       </div>
       {tempoError && <p className="notice" role="alert">{t('tempoError')}</p>}
+      {partsError && <p className="notice" role="alert">{t('partsError')}</p>}
       {audioError && <p className="notice" role="alert">{t('audioError')}</p>}
       {renderScore ? renderScore(position) : <div className="lyrics-stage">
         <div className="lyric-lines">

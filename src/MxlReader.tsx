@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { OpenSheetMusicDisplay, MusicSystem } from 'opensheetmusicdisplay'
 import type { MxlDocument } from './mxl'
-import { MidiReader, type SongTempo } from './MidiReader'
+import { MidiReader, type SongSettings } from './MidiReader'
 import { t } from './messages'
 
 function MxlView({ score, position }: { score: MxlDocument; position: number }) {
@@ -147,6 +147,7 @@ function MxlView({ score, position }: { score: MxlDocument; position: number }) 
   </div>
 }
 
-export function MxlReader({ score, tempo }: { score: MxlDocument; tempo: SongTempo }) {
-  return <MidiReader song={score.midi} tempo={tempo} renderScore={position => <MxlView score={score} position={position} />} />
+export function MxlReader({ score, settings }: { score: MxlDocument; settings: SongSettings }) {
+  return <MidiReader song={score.midi} settings={settings} partNames={score.parts}
+    renderScore={position => <MxlView score={score} position={position} />} />
 }

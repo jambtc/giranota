@@ -97,7 +97,7 @@ export async function openDocument(source: ScoreSource) {
 
 export type MusicFormat = 'pdf' | 'mid' | 'kar' | 'mxl' | 'youtube' | 'spotify' | 'other'
 export type LibraryScore = { id: string; name: string; performanceKey: string; notes: string; online?: boolean; format?: MusicFormat }
-export type StoredScore = LibraryScore & { blob: Blob; bpm?: number; pageTiming?: PageTiming }
+export type StoredScore = LibraryScore & { blob: Blob; bpm?: number; muted?: number[]; pageTiming?: PageTiming }
 
 export async function sourceFormat(source: ScoreSource): Promise<MusicFormat> {
   const header = new TextDecoder().decode(await source.blob.slice(0, 1024).arrayBuffer())
@@ -199,7 +199,7 @@ export async function libraryAfterImport() {
   for (const sample of items.filter(isSample)) {
     if (sample.performanceKey || sample.notes || lists.some(list => list.scoreIds.includes(sample.id))) continue
     const stored = await readScore(sample.id)
-    if (!stored || stored.pageTiming || stored.bpm || stored.blob.size > 1024 * 1024) continue
+    if (!stored || stored.pageTiming || stored.bpm || stored.muted?.length || stored.blob.size > 1024 * 1024) continue
     const digest = await crypto.subtle.digest('SHA-256', await stored.blob.arrayBuffer())
     if (Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('') !== sample.id) continue
     await deleteScore(sample.id)
@@ -260,6 +260,30 @@ export function updateBpm(id: string, value: number, original: number) {
       if (!record) { operation.abort(); return }
       if (value === original) delete record.bpm
       else record.bpm = value
+      scores.put(record, id)
+      complete(undefined)
+    }
+  })
+}
+
+// Silenced channels are sorted, distinct MIDI channel numbers.
+export function validMuted(value: unknown, channels?: number[]): value is number[] {
+  return Array.isArray(value) && value.length <= 16 &&
+    value.every((channel, index) => Number.isInteger(channel) && channel >= 0 && channel <= 15 &&
+      (index === 0 || channel > value[index - 1]) && (!channels || channels.includes(channel)))
+}
+
+export function updateMuted(id: string, value: number[]) {
+  const muted = [...value].sort((a, b) => a - b)
+  if (!validMuted(muted)) return Promise.reject(new Error('Invalid channels'))
+  return transaction<void>('readwrite', (operation, complete) => {
+    const scores = operation.objectStore('scores')
+    const request = scores.get(id)
+    request.onsuccess = () => {
+      const record: StoredScore | undefined = request.result
+      if (!record) { operation.abort(); return }
+      if (muted.length) record.muted = muted
+      else delete record.muted
       scores.put(record, id)
       complete(undefined)
     }
