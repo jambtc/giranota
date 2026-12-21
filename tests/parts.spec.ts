@@ -26,6 +26,15 @@ async function reopen(page: Page, title: string) {
   await page.locator('summary', { hasText: 'Strumenti' }).click()
 }
 
+test('hides the .xml extension of imported MusicXML titles in the library', async ({ page }) => {
+  await page.goto('/')
+  await page.locator('#import-files').setInputFiles({ name: 'Etude.xml', mimeType: 'application/xml', buffer: Buffer.from(scoreXml(false, 2)) })
+  await expect(page.locator('.mxl-surface svg').first()).toBeVisible()
+  await page.getByRole('button', { name: 'Home GiraNota' }).click()
+  await page.getByRole('button', { name: 'Brani', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Etude', exact: true })).toBeVisible()
+})
+
 test('KAR remembers silenced instruments per song until they are switched back on', async ({ page }) => {
   await page.goto('/')
   await page.locator('#import-files').setInputFiles({
@@ -56,7 +65,7 @@ test('MusicXML shows part names, keeps the selection and restores it from a back
   await expect(page.getByLabel('Piano', { exact: true })).toBeChecked()
   await page.getByLabel('Voce', { exact: true }).uncheck()
 
-  await reopen(page, 'Duet.musicxml')
+  await reopen(page, 'Duet')
   await expect(page.getByLabel('Voce', { exact: true })).not.toBeChecked()
   await page.getByRole('button', { name: 'Home GiraNota' }).click()
   await page.getByRole('button', { name: 'Backup', exact: true }).click()
@@ -73,7 +82,7 @@ test('MusicXML shows part names, keeps the selection and restores it from a back
   await expect(page.getByText(/^Ripristino completato:/)).toBeVisible()
   await page.getByRole('button', { name: /Indietro/ }).click()
   await page.getByRole('button', { name: 'Brani', exact: true }).click()
-  await page.getByRole('button', { name: 'Duet.musicxml', exact: true }).click()
+  await page.getByRole('button', { name: 'Duet', exact: true }).click()
   await page.locator('summary', { hasText: 'Strumenti' }).click()
   await expect(page.getByLabel('Voce', { exact: true })).not.toBeChecked()
   await expect(page.getByLabel('Piano', { exact: true })).toBeChecked()
