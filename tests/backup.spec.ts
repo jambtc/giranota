@@ -226,3 +226,29 @@ test('rejects damaged or crafted backups without changing the library', async ({
   await page.getByRole('button', { name: 'Scalette', exact: true }).click()
   await expect(page.getByRole('group', { name: 'Backup list' })).toBeVisible()
 })
+
+// Many small link entries keep the archive light while exercising the song limit.
+function linkBackup(count: number) {
+  const link = new TextEncoder().encode('GNLINK1\nhttps://www.youtube.com/watch?v=M7lc1UVf-VE')
+  const hash = sha(link)
+  const files: Zippable = {}
+  const scores = Array.from({ length: count }, (_, index) => {
+    const file = `files/${index}.giranota-link`
+    files[file] = [link, { level: 0 }]
+    return { id: 'link-' + index, type: 'link', name: 'Video ' + index, performanceKey: '', notes: '', file, size: link.length, sha256: hash }
+  })
+  const manifest = { format: 'giranota-backup', version: 3, app: 'test', createdAt: '2026-12-25T00:00:00.000Z', scores, setlists: [] }
+  files['giranota-backup.json'] = [new TextEncoder().encode(JSON.stringify(manifest)), { level: 0 }]
+  return Buffer.from(zipSync(files))
+}
+
+test('restores more than 5000 songs and rejects backups above 20000 songs', async ({ page }) => {
+  test.setTimeout(120_000)
+  await page.goto('/backup')
+  const backup = page.getByRole('region', { name: 'Backup' })
+  await page.locator('#restore-backup').setInputFiles({ name: 'big.zip', mimeType: 'application/zip', buffer: linkBackup(20_001) })
+  await expect(backup.getByRole('alert')).toHaveText('Il file non è un backup valido di GiraNota. La biblioteca non è stata modificata.')
+  await page.locator('#restore-backup').setInputFiles({ name: 'large.zip', mimeType: 'application/zip', buffer: linkBackup(5001) })
+  await expect(backup.getByRole('button', { name: 'Unisci' })).toBeVisible({ timeout: 90_000 })
+  await expect(backup).toContainText('5001')
+})
