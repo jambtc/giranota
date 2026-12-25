@@ -1,6 +1,6 @@
 import { DriveError, authorize, configured, loadGoogle, Drive, type Snapshot } from './drive'
 import { useEffect, useRef, useState } from 'react'
-import { BackupError, exportBackup, prepareRestore, storageStatus, type RestorePlan } from './backup'
+import { BackupError, checkBackupSize, exportBackup, prepareRestore, storageStatus, type RestorePlan } from './backup'
 import { readScore, libraryStats, readSetting, restoreLibrary, writeSetting, type LibraryScore, type Setlist } from './score'
 import { language, t } from './messages'
 
@@ -173,9 +173,10 @@ export function Backup({ items, lists, busy, onBack, onBusyChange, onRestored }:
     begin()
     try {
       const stats = await libraryStats()
+      checkBackupSize(stats.scores)
       end({ name: 'confirmExport', scores: stats.scores, bytes: stats.bytes })
-    } catch {
-      setError(t('exportError'))
+    } catch (failure) {
+      setError(failure instanceof BackupError ? t(failure.reason, failure.values) : t('exportError'))
       end()
     }
   }
@@ -194,8 +195,8 @@ export function Backup({ items, lists, busy, onBack, onBusyChange, onRestored }:
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
       await writeSetting('lastBackup', now.toISOString()).catch(() => undefined)
       setLastBackup(now.toISOString())
-    } catch {
-      if (!signal.aborted) setError(t('exportError'))
+    } catch (failure) {
+      if (!signal.aborted) setError(failure instanceof BackupError ? t(failure.reason, failure.values) : t('exportError'))
     } finally {
       end()
     }

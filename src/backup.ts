@@ -3,6 +3,7 @@ import { linkPrefix, linkMime } from './links'
 import { Zip, ZipPassThrough } from 'fflate'
 import { listScores, listSetlists, openDocument, readScore, sourceFormat, validBpm, validMuted, type Setlist, type StoredScore } from './score'
 import { parsePageTiming, type PageTiming } from './timing'
+import { language } from './messages'
 
 declare const __APP_VERSION__: string
 
@@ -10,11 +11,12 @@ export const backupVersion = 3
 const backupFormat = 'giranota-backup'
 const manifestName = 'giranota-backup.json'
 const megabyte = 1024 * 1024
+// Export and restore share these limits, so every exported backup can be restored.
 const limits = {
-  scores: 5000,
+  scores: 20_000,
   setlists: 1000,
   setlistEntries: 300,
-  manifest: 5 * megabyte,
+  manifest: 12 * megabyte,
   centralDirectory: 4 * megabyte,
   pdf: 50 * megabyte,
   midi: 2 * megabyte,
@@ -45,13 +47,19 @@ export type RestorePlan = { scores: StoredScore[]; setlists: Setlist[]; bytes: n
 export type Progress = (done: number, total: number) => void
 
 export class BackupError extends Error {
-  constructor(public readonly reason: 'backupInvalid' | 'backupFuture' | 'backupItem' | 'backupInterrupted' | 'backupRead',
+  constructor(public readonly reason: 'backupInvalid' | 'backupFuture' | 'backupItem' | 'backupInterrupted' | 'backupRead' | 'backupTooLarge',
     readonly values: Record<string, string | number> = {}) {
     super(reason)
   }
 }
 
 const invalid = () => new BackupError('backupInvalid')
+
+export function checkBackupSize(scores: number) {
+  if (scores <= limits.scores) return
+  const format = (value: number) => value.toLocaleString(language === 'it' ? 'it-IT' : 'en-GB')
+  throw new BackupError('backupTooLarge', { count: format(scores), max: format(limits.scores) })
+}
 
 function aborted(signal: AbortSignal) {
   if (signal.aborted) throw new DOMException('Backup cancelled', 'AbortError')
@@ -70,6 +78,7 @@ function typeOf(data: Uint8Array): ScoreType {
 
 export async function exportBackup(onProgress: Progress, signal: AbortSignal) {
   const [items, setlists] = await Promise.all([listScores(), listSetlists()])
+  checkBackupSize(items.length)
   const chunks: Uint8Array<ArrayBuffer>[] = []
   let zip!: Zip
   const finished = new Promise<Blob>((resolve, reject) => {
