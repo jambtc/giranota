@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { unzipSync, zipSync, type Zippable } from 'fflate'
+import { linkBackup, sha } from './backup-fixtures'
 
 const pdf = readFileSync(new URL('../public/demo/morning-study.pdf', import.meta.url))
 const midi = readFileSync(new URL('./fixtures/lyrics-study.mid', import.meta.url))
@@ -129,10 +129,6 @@ test('exports a backup, then merges, replaces and restores it on an empty librar
   await expect(page.getByLabel('Durata pagina 2 (secondi)')).toHaveValue('36')
 })
 
-function sha(buffer: Uint8Array) {
-  return createHash('sha256').update(buffer).digest('hex')
-}
-
 function backupZip(change: (manifest: Record<string, unknown>, files: Zippable) => void = () => undefined) {
   const manifest: Record<string, unknown> = {
     format: 'giranota-backup',
@@ -225,4 +221,88 @@ test('rejects damaged or crafted backups without changing the library', async ({
   await expect(page.getByRole('article')).toHaveCount(2)
   await page.getByRole('button', { name: 'Scalette', exact: true }).click()
   await expect(page.getByRole('group', { name: 'Backup list' })).toBeVisible()
+})
+
+test('restores more than 5000 songs and rejects backups above 20000 songs', async ({ page }) => {
+  test.setTimeout(120_000)
+  await page.goto('/backup')
+  const backup = page.getByRole('region', { name: 'Backup' })
+  await page.locator('#restore-backup').setInputFiles({ name: 'big.zip', mimeType: 'application/zip', buffer: linkBackup(20_001) })
+  await expect(backup.getByRole('alert')).toHaveText('Il file non è un backup valido di GiraNota. La biblioteca non è stata modificata.')
+  await page.locator('#restore-backup').setInputFiles({ name: 'large.zip', mimeType: 'application/zip', buffer: linkBackup(5001) })
+  await expect(backup.getByRole('button', { name: 'Unisci' })).toBeVisible({ timeout: 90_000 })
+  await expect(backup).toContainText('5001')
+})
+
+function rezip(buffer: Buffer, change: (manifest: Record<string, unknown>) => void) {
+  const files: Zippable = {}
+  for (const [name, data] of Object.entries(unzipSync(buffer))) files[name] = [data, { level: 0 }]
+  const manifest = JSON.parse(Buffer.from(files['giranota-backup.json'][0] as Uint8Array).toString('utf8'))
+  change(manifest)
+  files['giranota-backup.json'] = [new TextEncoder().encode(JSON.stringify(manifest)), { level: 0 }]
+  return Buffer.from(zipSync(files))
+}
+
+test('splits a large library into numbered parts and restores them together', async ({ page }) => {
+  test.setTimeout(300_000)
+  await page.goto('/backup')
+  const backup = page.getByRole('region', { name: 'Backup' })
+  await page.locator('#restore-backup').setInputFiles({ name: 'large.zip', mimeType: 'application/zip',
+    buffer: linkBackup(5001, [{ id: 'gig', name: 'Gig', scoreIds: ['link-5000', 'link-0'] }]) })
+  await backup.getByRole('button', { name: 'Unisci' }).click({ timeout: 90_000 })
+  await expect(page.getByText(/Ripristino completato: 5001 brani aggiunti/)).toBeVisible({ timeout: 90_000 })
+
+  await page.goto('/backup')
+  await backup.getByRole('button', { name: 'Esporta backup' }).click()
+  const downloads: string[][] = []
+  page.on('download', download => void download.path().then(path => downloads.push([download.suggestedFilename(), path])))
+  await backup.getByRole('button', { name: 'Scarica backup' }).click()
+  await expect(backup.getByText('Backup salvato in 2 file. Conservali insieme: per ripristinare tutta la biblioteca servono tutti.'))
+    .toBeVisible({ timeout: 120_000 })
+  await expect.poll(() => downloads.length).toBe(2)
+  downloads.sort(([a], [b]) => a.localeCompare(b))
+  expect(downloads[0][0]).toMatch(/^giranota-backup-\d{4}-\d{2}-\d{2}-parte-1-di-2\.zip$/)
+  expect(downloads[1][0]).toMatch(/^giranota-backup-\d{4}-\d{2}-\d{2}-parte-2-di-2\.zip$/)
+  const [one, two] = downloads.map(([, path]) => readFileSync(path))
+  const manifest = (file: Buffer) => JSON.parse(Buffer.from(unzipSync(file)['giranota-backup.json']).toString('utf8'))
+  const [first, second] = [manifest(one), manifest(two)]
+  expect(first.scores).toHaveLength(5000)
+  expect(second.scores).toHaveLength(1)
+  expect(first.part).toMatchObject({ index: 1, total: 2 })
+  expect(second.part).toEqual({ ...first.part, index: 2 })
+  expect(first.setlists).toEqual([{ id: 'gig', name: 'Gig', scoreIds: ['link-5000', 'link-0'] }])
+  expect(second.setlists).toEqual([])
+  const ids = new Set(first.scores.map((score: { id: string }) => score.id))
+  expect(ids.has('link-5000') && ids.has('link-0')).toBe(true)
+
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    const request = indexedDB.deleteDatabase('giranota')
+    request.onsuccess = () => resolve()
+    request.onerror = () => reject(request.error)
+  }))
+  await page.goto('/backup')
+  const foreign = rezip(two, data => { (data.part as Record<string, unknown>).id = 'another-backup' })
+  await page.locator('#restore-backup').setInputFiles([
+    { name: 'a.zip', mimeType: 'application/zip', buffer: one },
+    { name: 'b.zip', mimeType: 'application/zip', buffer: foreign },
+  ])
+  await expect(backup.getByRole('alert')).toHaveText('I file scelti non sono parti dello stesso backup. Seleziona solo le parti di un backup.',
+    { timeout: 90_000 })
+
+  await page.locator('#restore-backup').setInputFiles({ name: 'b.zip', mimeType: 'application/zip', buffer: two })
+  await expect(backup.getByText('Parti selezionate: 1 di 2.')).toBeVisible()
+  await expect(backup.getByText(/Mancano alcune parti/)).toBeVisible()
+  await expect(backup.getByRole('button', { name: 'Sostituisci' })).toBeDisabled()
+  await backup.getByRole('button', { name: 'Annulla' }).click()
+
+  await page.locator('#restore-backup').setInputFiles([
+    { name: 'b.zip', mimeType: 'application/zip', buffer: two },
+    { name: 'a.zip', mimeType: 'application/zip', buffer: one },
+  ])
+  await expect(backup.getByText('Parti selezionate: 2 di 2.')).toBeVisible({ timeout: 90_000 })
+  await expect(backup.getByText(/Mancano alcune parti/)).toHaveCount(0)
+  await backup.getByRole('button', { name: 'Sostituisci' }).click()
+  await backup.getByRole('button', { name: 'Conferma sostituzione' }).click()
+  await expect(page.getByText('Ripristino completato: 5001 brani aggiunti, 0 già presenti, 1 scalette aggiunte, 0 già presenti.'))
+    .toBeVisible({ timeout: 90_000 })
 })
