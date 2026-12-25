@@ -81,10 +81,14 @@ Brani, dettagli e scalette restano solo nel browser del dispositivo. Esporta un 
 
 La presentazione iniziale non contiene collegamenti a Brani o Backup. Se vuoi ripristinare la biblioteca su un dispositivo nuovo prima di importare musica, apri direttamente `/backup` sullo stesso sito di GiraNota. Dalla dashboard, da Brani o da Scalette premi l’icona **Backup** in alto a destra. La pagina mostra due sezioni separate per ZIP e Google Drive. Per creare un file ZIP premi **Esporta backup**. GiraNota mostra numero di brani e scalette e dimensione stimata. Premi **Scarica backup** per salvare un file ZIP con data nel nome. Puoi annullare durante la preparazione. La sezione indica la data dell'ultimo backup esportato da quel dispositivo. Il file non è cifrato: conservalo in un posto sicuro.
 
-Per ripristinare premi **Ripristina backup** e scegli il file. GiraNota verifica tutto il file prima di modificare la biblioteca e mostra quanti brani e scalette sono nuovi.
+Una biblioteca grande viene divisa in più file, ciascuno con al massimo 5.000 brani o circa 400 MB. Il nome indica la parte, per esempio `giranota-backup-2026-12-25-parte-1-di-3.zip`. La parte 1 contiene tutte le scalette con i loro brani. Il browser scarica i file uno dopo l'altro: se chiede di consentire download multipli, accetta. Conserva insieme tutte le parti.
+
+Per ripristinare premi **Ripristina backup** e scegli il file, oppure seleziona insieme tutte le parti dello stesso backup. GiraNota verifica tutto il file prima di modificare la biblioteca e mostra quanti brani e scalette sono nuovi.
 
 - **Unisci** aggiunge brani e scalette mancanti. I brani già presenti mantengono i dettagli del dispositivo. Nulla viene cancellato.
 - **Sostituisci**, seguito da **Conferma sostituzione**, elimina brani e scalette del dispositivo e li ricostruisce dal backup.
+
+Con un backup in più parti GiraNota indica quante ne hai scelte. Se ne manca qualcuna puoi solo unire i brani presenti; per sostituire la biblioteca servono tutte. Parti di backup diversi vengono rifiutate.
 
 Se il file è danneggiato, modificato o creato da una versione più recente, il ripristino viene rifiutato e la biblioteca resta com'era.
 
@@ -115,7 +119,7 @@ Nel lettore MIDI, KAR, MXL o MusicXML apri **Strumenti** e togli la spunta agli 
 
 ## Google Drive opzionale
 
-Con Drive configurato, apri **Backup → Google Drive → Scegli account Google**. Controlla l’indirizzo dell’account prima di trasferire musica. **Salva una copia su Drive** crea un nuovo archivio privato e consuma spazio su Drive. L’elenco mostra fino a 30 copie recenti.
+Con Drive configurato, apri **Backup → Google Drive → Scegli account Google**. Controlla l’indirizzo dell’account prima di trasferire musica. **Salva una copia su Drive** crea un nuovo archivio privato e consuma spazio su Drive. L’elenco mostra fino a 30 copie recenti. Una biblioteca grande viene salvata in più parti, che l’elenco mostra come una sola copia con il numero di parti; **Ripristina da Drive** le scarica tutte. Una copia rimasta incompleta per un caricamento interrotto non compare. Per liberare spazio scegli una copia che non ti serve più e premi **Elimina backup**, poi **Conferma eliminazione**: la copia viene cancellata da Drive con tutte le sue parti e non si può recuperare.
 
 Sul secondo dispositivo scegli lo stesso account e premi **Sincronizza con Drive**. GiraNota importa gli elementi mancanti dall’ultima copia e aggiunge quelli presenti solo sul dispositivo creando una nuova copia quando serve. Ripeti il comando sugli altri dispositivi dopo le modifiche. Non avviene alcuna sincronizzazione in background. Le eliminazioni non si propagano.
 

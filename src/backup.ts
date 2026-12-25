@@ -1,7 +1,7 @@
 import { midiWorker, openMidi } from './midi/open'
 import { linkPrefix, linkMime } from './links'
 import { Zip, ZipPassThrough } from 'fflate'
-import { listScores, listSetlists, openDocument, readScore, sourceFormat, validBpm, validMuted, type Setlist, type StoredScore } from './score'
+import { listScores, listSetlists, openDocument, readScore, sourceFormat, validBpm, validMuted, type LibraryScore, type Setlist, type StoredScore } from './score'
 import { parsePageTiming, type PageTiming } from './timing'
 import { language } from './messages'
 
@@ -40,14 +40,18 @@ type ManifestScore = {
   muted?: number[]
   pageTiming?: PageTiming
 }
-type Manifest = { scores: ManifestScore[]; setlists: Setlist[] }
+// Parts of one backup share an id; each part is a complete backup of its own songs.
+export type BackupPart = { id: string; index: number; total: number }
+type Manifest = { scores: ManifestScore[]; setlists: Setlist[]; part?: BackupPart }
 type Entry = { offset: number; size: number; stored: boolean }
 
-export type RestorePlan = { scores: StoredScore[]; setlists: Setlist[]; bytes: number }
+export type RestorePlan = { scores: StoredScore[]; setlists: Setlist[]; bytes: number; part?: BackupPart }
+export type CombinedPlan = RestorePlan & { complete: boolean; parts?: { present: number; total: number } }
+const partLimits = { scores: 5000, bytes: 400 * megabyte }
 export type Progress = (done: number, total: number) => void
 
 export class BackupError extends Error {
-  constructor(public readonly reason: 'backupInvalid' | 'backupFuture' | 'backupItem' | 'backupInterrupted' | 'backupRead' | 'backupTooLarge',
+  constructor(public readonly reason: 'backupInvalid' | 'backupFuture' | 'backupItem' | 'backupInterrupted' | 'backupRead' | 'backupTooLarge' | 'backupParts',
     readonly values: Record<string, string | number> = {}) {
     super(reason)
   }
@@ -55,7 +59,7 @@ export class BackupError extends Error {
 
 const invalid = () => new BackupError('backupInvalid')
 
-export function checkBackupSize(scores: number) {
+function checkBackupSize(scores: number) {
   if (scores <= limits.scores) return
   const format = (value: number) => value.toLocaleString(language === 'it' ? 'it-IT' : 'en-GB')
   throw new BackupError('backupTooLarge', { count: format(scores), max: format(limits.scores) })
@@ -76,9 +80,46 @@ function typeOf(data: Uint8Array): ScoreType {
   return data[0] === 0x4d && data[1] === 0x54 && data[2] === 0x68 && data[3] === 0x64 ? 'midi' : 'pdf'
 }
 
+type Source = { item: LibraryScore; stored: StoredScore }
+
+// Part 1 holds every setlist with all its songs, so each setlist stays complete and ordered.
+function planParts(sources: Source[], setlists: Setlist[]) {
+  const listed = new Set(setlists.flatMap(list => list.scoreIds))
+  const parts: Source[][] = [sources.filter(source => listed.has(source.item.id))]
+  let bytes = parts[0].reduce((total, source) => total + source.stored.blob.size, 0)
+  for (const source of sources.filter(source => !listed.has(source.item.id))) {
+    const size = source.stored.blob.size
+    if (parts[parts.length - 1].length && (parts[parts.length - 1].length >= partLimits.scores || bytes + size > partLimits.bytes)) {
+      parts.push([])
+      bytes = 0
+    }
+    parts[parts.length - 1].push(source)
+    bytes += size
+  }
+  return parts
+}
+
 export async function exportBackup(onProgress: Progress, signal: AbortSignal) {
   const [items, setlists] = await Promise.all([listScores(), listSetlists()])
-  checkBackupSize(items.length)
+  const sources: Source[] = []
+  for (const item of items) {
+    aborted(signal)
+    const stored = await readScore(item.id)
+    if (stored) sources.push({ item, stored })
+  }
+  const parts = planParts(sources, setlists)
+  checkBackupSize(parts[0].length)
+  const id = parts.length > 1 ? crypto.randomUUID() : undefined
+  const blobs: Blob[] = []
+  let done = 0
+  for (const [index, part] of parts.entries()) {
+    blobs.push(await zipPart(part, index === 0 ? setlists : [], id ? { id, index: index + 1, total: parts.length } : undefined,
+      () => onProgress(++done, sources.length), signal))
+  }
+  return blobs
+}
+
+async function zipPart(sources: Source[], setlists: Setlist[], part: BackupPart | undefined, onItem: () => void, signal: AbortSignal) {
   const chunks: Uint8Array<ArrayBuffer>[] = []
   let zip!: Zip
   const finished = new Promise<Blob>((resolve, reject) => {
@@ -94,26 +135,23 @@ export async function exportBackup(onProgress: Progress, signal: AbortSignal) {
   const scores: ManifestScore[] = []
 
   try {
-    for (const [index, item] of items.entries()) {
+    for (const [index, { item, stored }] of sources.entries()) {
       aborted(signal)
-      const stored = await readScore(item.id)
-      if (stored) {
-        const buffer = await stored.blob.arrayBuffer()
-        const data = new Uint8Array(buffer)
-        const type = typeOf(data)
-        const file = `files/${String(index + 1).padStart(4, '0')}.${type === 'midi' ? item.format === 'kar' ? 'kar' : 'mid' : type === 'link' ? 'giranota-link' : type === 'mxl' ? 'mxl' : 'pdf'}`
-        scores.push({
-          id: item.id, type, name: item.name, performanceKey: item.performanceKey, notes: item.notes,
-          file, size: data.byteLength, sha256: await sha256(buffer),
-          ...(stored.bpm !== undefined ? { bpm: stored.bpm } : {}),
-          ...((type === 'midi' || type === 'mxl') && stored.muted?.length ? { muted: stored.muted } : {}),
-          ...(type === 'pdf' && stored.pageTiming ? { pageTiming: parsePageTiming(stored.pageTiming) } : {}),
-        })
-        const entry = new ZipPassThrough(file)
-        zip.add(entry)
-        entry.push(data, true)
-      }
-      onProgress(index + 1, items.length)
+      const buffer = await stored.blob.arrayBuffer()
+      const data = new Uint8Array(buffer)
+      const type = typeOf(data)
+      const file = `files/${String(index + 1).padStart(4, '0')}.${type === 'midi' ? item.format === 'kar' ? 'kar' : 'mid' : type === 'link' ? 'giranota-link' : type === 'mxl' ? 'mxl' : 'pdf'}`
+      scores.push({
+        id: item.id, type, name: item.name, performanceKey: item.performanceKey, notes: item.notes,
+        file, size: data.byteLength, sha256: await sha256(buffer),
+        ...(stored.bpm !== undefined ? { bpm: stored.bpm } : {}),
+        ...((type === 'midi' || type === 'mxl') && stored.muted?.length ? { muted: stored.muted } : {}),
+        ...(type === 'pdf' && stored.pageTiming ? { pageTiming: parsePageTiming(stored.pageTiming) } : {}),
+      })
+      const entry = new ZipPassThrough(file)
+      zip.add(entry)
+      entry.push(data, true)
+      onItem()
     }
     aborted(signal)
     const ids = new Set(scores.map(score => score.id))
@@ -124,6 +162,7 @@ export async function exportBackup(onProgress: Progress, signal: AbortSignal) {
       createdAt: new Date().toISOString(),
       scores,
       setlists: setlists.map(list => ({ id: list.id, name: list.name, scoreIds: list.scoreIds.filter(id => ids.has(id)) })),
+      ...(part ? { part } : {}),
     }
     const entry = new ZipPassThrough(manifestName)
     zip.add(entry)
@@ -270,7 +309,32 @@ function validateManifest(value: unknown): Manifest {
     })
     return { id, name: text(setlist.name, 1, 120), scoreIds }
   })
-  return { scores, setlists }
+  let part: BackupPart | undefined
+  if (manifest.part !== undefined) {
+    const { id, index, total } = record(manifest.part)
+    if (typeof id !== 'string' || !identifier.test(id) || typeof total !== 'number' || !Number.isInteger(total) || total < 2 ||
+      total > 1000 || typeof index !== 'number' || !Number.isInteger(index) || index < 1 || index > total) throw invalid()
+    part = { id, index, total }
+  }
+  return { scores, setlists, part }
+}
+
+// Several files must be distinct parts of the same backup; Replace needs every part.
+export function combinePlans(plans: RestorePlan[]): CombinedPlan {
+  const group = plans[0]?.part
+  if (plans.length === 1 && !group) return { ...plans[0], complete: true }
+  if (!group || plans.some(plan => plan.part?.id !== group.id || plan.part.total !== group.total)) throw new BackupError('backupParts')
+  const indexes = new Set(plans.map(plan => plan.part!.index))
+  if (indexes.size !== plans.length) throw new BackupError('backupParts')
+  const scoreIds = new Set<string>()
+  const listIds = new Set<string>()
+  return {
+    scores: plans.flatMap(plan => plan.scores).filter(score => !scoreIds.has(score.id) && !!scoreIds.add(score.id)),
+    setlists: plans.flatMap(plan => plan.setlists).filter(list => !listIds.has(list.id) && !!listIds.add(list.id)),
+    bytes: plans.reduce((total, plan) => total + plan.bytes, 0),
+    complete: indexes.size === group.total,
+    parts: { present: indexes.size, total: group.total },
+  }
 }
 
 export async function prepareRestore(file: Blob, onProgress: Progress, signal: AbortSignal): Promise<RestorePlan> {
@@ -330,7 +394,7 @@ export async function prepareRestore(file: Blob, onProgress: Progress, signal: A
   } finally {
     worker?.terminate()
   }
-  return { scores, setlists: manifest.setlists, bytes }
+  return { scores, setlists: manifest.setlists, bytes, ...(manifest.part ? { part: manifest.part } : {}) }
 }
 
 export async function requestPersistence() {

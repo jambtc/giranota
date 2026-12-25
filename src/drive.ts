@@ -7,7 +7,7 @@ export const configured = typeof clientId === 'string' && /^[\w-]+\.apps\.google
 export class DriveError extends Error {
   constructor(readonly reason: 'driveDisabled' | 'driveConsent' | 'drivePopup' | 'driveExpired' |
     'driveHttp' | 'driveNetwork' | 'driveQuota' | 'driveLogin' | 'driveScript' | 'driveSessionUrl',
-    readonly status = 0, readonly operation: 'driveAccount' | 'driveList' | 'driveUpload' | 'driveDownload' = 'driveAccount') {
+    readonly status = 0, readonly operation: 'driveAccount' | 'driveList' | 'driveUpload' | 'driveDownload' | 'driveRemove' = 'driveAccount') {
     super(reason)
   }
 }
@@ -51,8 +51,11 @@ export function authorize() {
   })
 }
 
-export type Snapshot = { id: string; createdTime: string; size: string }
+// One backup as listed to the user: a single file or every part of a split backup.
+export type Snapshot = { id: string; createdTime: string; size: number; parts: { id: string; size: number }[] }
+type DriveFile = { id: string; createdTime: string; size: string; appProperties?: Record<string, string> }
 const validId = /^[a-zA-Z0-9_-]{1,256}$/
+const validBackup = /^[A-Za-z0-9_-]{1,128}$/
 const sessionKey = 'giranota.drive.session'
 
 export class Drive {
@@ -93,7 +96,7 @@ export class Drive {
     const endpoint = new URL(url)
     if (endpoint.origin !== api) throw new DriveError('driveSessionUrl')
     const operation = endpoint.pathname.endsWith('/about') ? 'driveAccount'
-      : init.method ? 'driveUpload' : endpoint.searchParams.has('alt') ? 'driveDownload' : 'driveList'
+      : init.method === 'DELETE' ? 'driveRemove' : init.method ? 'driveUpload' : endpoint.searchParams.has('alt') ? 'driveDownload' : 'driveList'
     const response = await fetch(url, { ...init, signal, redirect: 'error', cache: 'no-store',
       headers: { ...init.headers, Authorization: 'Bearer ' + this.token } }).catch(() => {
         signal.throwIfAborted()
@@ -123,29 +126,83 @@ export class Drive {
 
   async list(signal: AbortSignal) {
     const params = new URLSearchParams({ spaces: 'appDataFolder', q: "trashed = false and name = 'GiraNota.zip'",
-      fields: 'files(id,createdTime,size)', orderBy: 'createdTime desc', pageSize: '30' })
+      fields: 'files(id,createdTime,size,appProperties)', orderBy: 'createdTime desc', pageSize: '1000' })
     const { files: copies } = await (await this.request(files + '?' + params, signal)).json()
     if (!Array.isArray(copies)) throw new Error('Invalid list')
-    return (copies as Snapshot[]).filter(file => validId.test(file.id) && Number.isFinite(Date.parse(file.createdTime))
-      && Number.isSafeInteger(Number(file.size)) && Number(file.size) > 0)
+    const snapshots: Snapshot[] = []
+    const groups = new Map<string, { createdTime: string; total: number; parts: Map<number, { id: string; size: number }> }>()
+    for (const file of copies as DriveFile[]) {
+      const size = Number(file.size)
+      if (!validId.test(file.id) || !Number.isFinite(Date.parse(file.createdTime)) || !Number.isSafeInteger(size) || size <= 0) continue
+      const backup = file.appProperties?.giranotaBackup
+      const index = Number(file.appProperties?.giranotaPart)
+      const total = Number(file.appProperties?.giranotaParts)
+      if (typeof backup !== 'string' || !validBackup.test(backup) || !Number.isInteger(total) || total < 2 || total > 1000 ||
+        !Number.isInteger(index) || index < 1 || index > total) {
+        snapshots.push({ id: file.id, createdTime: file.createdTime, size, parts: [{ id: file.id, size }] })
+        continue
+      }
+      const group = groups.get(backup) ?? { createdTime: file.createdTime, total, parts: new Map() }
+      if (group.total !== total) continue
+      if (file.createdTime < group.createdTime) group.createdTime = file.createdTime
+      group.parts.set(index, { id: file.id, size })
+      groups.set(backup, group)
+    }
+    // Incomplete uploads stay hidden: they cannot restore the whole backup.
+    for (const [backup, group] of groups) {
+      if (group.parts.size !== group.total) continue
+      const parts = [...group.parts].sort(([a], [b]) => a - b).map(([, part]) => part)
+      snapshots.push({ id: 'parts-' + backup, createdTime: group.createdTime, size: parts.reduce((sum, part) => sum + part.size, 0), parts })
+    }
+    return snapshots.sort((a, b) => b.createdTime.localeCompare(a.createdTime)).slice(0, 30)
   }
 
-  async save(blob: Blob, signal: AbortSignal) {
+  private async upload(blob: Blob, properties: Record<string, string> | undefined, signal: AbortSignal) {
     const start = await this.request(api + '/upload/drive/v3/files?uploadType=resumable', signal, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Upload-Content-Type': 'application/zip',
         'X-Upload-Content-Length': String(blob.size) },
-      body: JSON.stringify({ name: 'GiraNota.zip', parents: ['appDataFolder'] }),
+      body: JSON.stringify({ name: 'GiraNota.zip', parents: ['appDataFolder'], ...(properties ? { appProperties: properties } : {}) }),
     })
     const location = start.headers.get('Location')
     if (!location || !location.startsWith(api + '/upload/drive/v3/files?')) throw new DriveError('driveSessionUrl')
-    await this.request(location, signal, { method: 'PUT', body: blob })
+    const created = await (await this.request(location, signal, { method: 'PUT', body: blob })).json().catch(() => null)
+    return typeof created?.id === 'string' && validId.test(created.id) ? created.id as string : undefined
+  }
+
+  async save(blobs: Blob[], signal: AbortSignal) {
+    const backup = blobs.length > 1 ? crypto.randomUUID() : undefined
+    const uploaded: string[] = []
+    try {
+      for (const [index, blob] of blobs.entries()) {
+        const id = await this.upload(blob, backup ? {
+          giranotaBackup: backup, giranotaPart: String(index + 1), giranotaParts: String(blobs.length),
+        } : undefined, signal)
+        if (id) uploaded.push(id)
+      }
+    } catch (error) {
+      // Remove the parts of an interrupted copy; the listing would hide them anyway.
+      for (const id of uploaded) {
+        await this.request(files + '/' + id, new AbortController().signal, { method: 'DELETE' }).catch(() => undefined)
+      }
+      throw error
+    }
   }
 
   async read(copy: Snapshot, signal: AbortSignal) {
-    if (!validId.test(copy.id)) throw new Error('Invalid backup')
-    const response = await this.request(files + '/' + copy.id + '?alt=media', signal)
-    const blob = await response.blob()
-    if (blob.size !== Number(copy.size)) throw new Error('Incomplete backup')
-    return blob
+    const blobs: Blob[] = []
+    for (const part of copy.parts) {
+      if (!validId.test(part.id)) throw new Error('Invalid backup')
+      const blob = await (await this.request(files + '/' + part.id + '?alt=media', signal)).blob()
+      if (blob.size !== part.size) throw new Error('Incomplete backup')
+      blobs.push(blob)
+    }
+    return blobs
+  }
+
+  async remove(copy: Snapshot, signal: AbortSignal) {
+    for (const part of copy.parts) {
+      if (!validId.test(part.id)) throw new Error('Invalid backup')
+      await this.request(files + '/' + part.id, signal, { method: 'DELETE' })
+    }
   }
 }

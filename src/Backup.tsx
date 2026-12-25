@@ -1,6 +1,6 @@
 import { DriveError, authorize, configured, loadGoogle, Drive, type Snapshot } from './drive'
 import { useEffect, useRef, useState } from 'react'
-import { BackupError, checkBackupSize, exportBackup, prepareRestore, storageStatus, type RestorePlan } from './backup'
+import { BackupError, combinePlans, exportBackup, prepareRestore, storageStatus, type CombinedPlan, type RestorePlan } from './backup'
 import { readScore, libraryStats, readSetting, restoreLibrary, writeSetting, type LibraryScore, type Setlist } from './score'
 import { language, t } from './messages'
 
@@ -10,10 +10,16 @@ type Phase =
   | { name: 'confirmExport'; scores: number; bytes: number }
   | { name: 'exporting'; done: number; total: number }
   | { name: 'checking'; done: number; total: number }
-  | { name: 'review'; plan: RestorePlan; replace: boolean }
+  | { name: 'review'; plan: CombinedPlan; replace: boolean }
   | { name: 'restoring' }
 
 const megabytes = (bytes: number) => Math.max(1, Math.ceil(bytes / (1024 * 1024)))
+
+async function preparePlans(files: Blob[], onProgress: (done: number, total: number) => void, signal: AbortSignal) {
+  const plans: RestorePlan[] = []
+  for (const file of files) plans.push(await prepareRestore(file, onProgress, signal))
+  return combinePlans(plans)
+}
 
 export function Backup({ items, lists, busy, onBack, onBusyChange, onRestored }: {
   items: LibraryScore[]
@@ -61,6 +67,9 @@ export function Backup({ items, lists, busy, onBack, onBusyChange, onRestored }:
   const [selected, setSelected] = useState('')
   const [synced, setSynced] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [deleted, setDeleted] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [exported, setExported] = useState(0)
   const working = phase.name === 'drive' || phase.name === 'exporting' || phase.name === 'checking' || phase.name === 'restoring'
 
   useEffect(() => {
@@ -88,12 +97,15 @@ export function Backup({ items, lists, busy, onBack, onBusyChange, onRestored }:
     setPhase(next)
   }
 
-  async function transfer(action: 'connect' | 'resume' | 'save' | 'restore' | 'sync', resumed?: Drive) {
+  async function transfer(action: 'connect' | 'resume' | 'save' | 'restore' | 'sync' | 'delete', resumed?: Drive) {
     setDriveAction(true)
     const signal = begin()
     setPhase({ name: 'drive' })
     setSynced(false)
     setSaved(false)
+    setDeleted(false)
+    setConfirmDelete(false)
+    setExported(0)
     try {
       const session = action === 'connect' ? await authorize() : resumed ?? drive!
       signal.throwIfAborted()
@@ -101,11 +113,17 @@ export function Backup({ items, lists, busy, onBack, onBusyChange, onRestored }:
       if (action === 'restore') {
         const copy = copies.find(item => item.id === selected)
         if (!copy) throw new Error('Missing copy')
-        const blob = await session.read(copy, signal)
-        const plan = await prepareRestore(blob, (done, total) => setPhase({ name: 'checking', done, total }), signal)
+        const blobs = await session.read(copy, signal)
+        const plan = await preparePlans(blobs, (done, total) => setPhase({ name: 'checking', done, total }), signal)
         signal.throwIfAborted()
         end({ name: 'review', plan, replace: false })
         return
+      }
+      if (action === 'delete') {
+        const copy = copies.find(item => item.id === selected)
+        if (!copy) throw new Error('Missing copy')
+        await session.remove(copy, signal)
+        setDeleted(true)
       }
       let upload = action === 'save'
       let head: Snapshot | undefined
@@ -113,8 +131,8 @@ export function Backup({ items, lists, busy, onBack, onBusyChange, onRestored }:
         head = (await session.list(signal))[0]
         upload = items.length > 0
         if (head) {
-          const blob = await session.read(head, signal)
-          const plan = await prepareRestore(blob, (done, total) => setPhase({ name: 'checking', done, total }), signal)
+          const blobs = await session.read(head, signal)
+          const plan = await preparePlans(blobs, (done, total) => setPhase({ name: 'checking', done, total }), signal)
           const local = new Map(items.map(item => [item.id, item]))
           const localLists = new Map(lists.map(list => [list.id, list]))
           const conflict = () => { throw new Error('conflict') }
@@ -140,10 +158,10 @@ export function Backup({ items, lists, busy, onBack, onBusyChange, onRestored }:
         }
       }
       if (upload) {
-        const blob = await exportBackup((done, total) => setPhase({ name: 'exporting', done, total }), signal)
+        const blobs = await exportBackup((done, total) => setPhase({ name: 'exporting', done, total }), signal)
         setPhase({ name: 'drive' })
         if (action === 'sync' && (await session.list(signal))[0]?.id !== head?.id) throw new Error('conflict')
-        await session.save(blob, signal)
+        await session.save(blobs, signal)
         setSaved(true)
       }
       const entries = await session.list(signal)
@@ -173,7 +191,6 @@ export function Backup({ items, lists, busy, onBack, onBusyChange, onRestored }:
     begin()
     try {
       const stats = await libraryStats()
-      checkBackupSize(stats.scores)
       end({ name: 'confirmExport', scores: stats.scores, bytes: stats.bytes })
     } catch (failure) {
       setError(failure instanceof BackupError ? t(failure.reason, failure.values) : t('exportError'))
@@ -184,15 +201,24 @@ export function Backup({ items, lists, busy, onBack, onBusyChange, onRestored }:
   async function download() {
     const signal = begin()
     setPhase({ name: 'exporting', done: 0, total: items.length })
+    setExported(0)
     try {
-      const blob = await exportBackup((done, total) => setPhase({ name: 'exporting', done, total }), signal)
+      const blobs = await exportBackup((done, total) => setPhase({ name: 'exporting', done, total }), signal)
       const now = new Date()
-      const url = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = `giranota-backup-${now.toISOString().slice(0, 10)}.zip`
-      link.click()
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+      const day = now.toISOString().slice(0, 10)
+      for (const [index, blob] of blobs.entries()) {
+        // A pause between files keeps browsers from dropping consecutive downloads.
+        if (index) await new Promise(resolve => window.setTimeout(resolve, 800))
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = blobs.length > 1
+          ? `giranota-backup-${day}-${t('partFile', { index: index + 1, total: blobs.length })}.zip`
+          : `giranota-backup-${day}.zip`
+        link.click()
+        window.setTimeout(() => URL.revokeObjectURL(url), 120_000)
+      }
+      if (blobs.length > 1) setExported(blobs.length)
       await writeSetting('lastBackup', now.toISOString()).catch(() => undefined)
       setLastBackup(now.toISOString())
     } catch (failure) {
@@ -202,12 +228,13 @@ export function Backup({ items, lists, busy, onBack, onBusyChange, onRestored }:
     }
   }
 
-  async function check(file: File) {
+  async function check(files: File[]) {
     setDriveAction(false)
+    setExported(0)
     const signal = begin()
     setPhase({ name: 'checking', done: 0, total: 0 })
     try {
-      const plan = await prepareRestore(file, (done, total) => setPhase({ name: 'checking', done, total }), signal)
+      const plan = await preparePlans(files, (done, total) => setPhase({ name: 'checking', done, total }), signal)
       end({ name: 'review', plan, replace: false })
     } catch (failure) {
       if (!signal.aborted) setError(failure instanceof BackupError ? t(failure.reason, failure.values) : t('backupRead'))
@@ -215,7 +242,8 @@ export function Backup({ items, lists, busy, onBack, onBusyChange, onRestored }:
     }
   }
 
-  async function restore(plan: RestorePlan, mode: 'merge' | 'replace') {
+  async function restore(plan: CombinedPlan, mode: 'merge' | 'replace') {
+    if (mode === 'replace' && !plan.complete) return
     const local = new Set(items.map(item => item.id))
     const needed = mode === 'replace'
       ? plan.bytes - (await libraryStats().catch(() => ({ bytes: 0 }))).bytes
@@ -257,10 +285,12 @@ export function Backup({ items, lists, busy, onBack, onBusyChange, onRestored }:
             setlists: phase.plan.setlists.length,
             newSetlists: phase.plan.setlists.filter(list => !localLists.has(list.id)).length,
           })}</p>
+          {phase.plan.parts && <p>{t('restoreParts', phase.plan.parts)}</p>}
+          {!phase.plan.complete && <p className="notice">{t('restorePartsMissing')}</p>}
           {phase.replace && <p className="notice">{t('replaceWarning')}</p>}
           <div className="library-actions">
             <button type="button" className="primary-button" disabled={busy} onClick={() => void restore(phase.plan, 'merge')}>{t('merge')}</button>
-            <button type="button" className="plain-button" disabled={busy}
+            <button type="button" className="plain-button" disabled={busy || !phase.plan.complete}
               onClick={() => phase.replace ? void restore(phase.plan, 'replace') : setPhase({ ...phase, replace: true })}>
               {t(phase.replace ? 'confirmReplace' : 'replace')}
             </button>
@@ -289,11 +319,11 @@ export function Backup({ items, lists, busy, onBack, onBusyChange, onRestored }:
       <div className="backup-card">
         <h2>{t('zipTitle')}</h2>
         <p>{date ? `${t('lastBackup')} ${date}` : t('noBackup')}</p>
-      <input ref={input} id="restore-backup" type="file" accept=".zip,application/zip" hidden
+      <input ref={input} id="restore-backup" type="file" accept=".zip,application/zip" multiple hidden
         onChange={event => {
-          const file = event.currentTarget.files?.[0]
+          const files = [...event.currentTarget.files ?? []]
           event.currentTarget.value = ''
-          if (file) void check(file)
+          if (files.length) void check(files)
         }} />
 
         {!driveAction && progress ? progress : <div className="library-actions">
@@ -301,6 +331,7 @@ export function Backup({ items, lists, busy, onBack, onBusyChange, onRestored }:
             onClick={() => void prepareExport()}>{t('exportBackup')}</button>
           <button type="button" className="plain-button" disabled={busy || !!progress} onClick={() => input.current?.click()}>{t('restoreBackup')}</button>
         </div>}
+        {exported > 0 && !progress && <p role="status">{t('backupPartsDone', { parts: exported })}</p>}
       </div>
       <div className="backup-card drive-panel">
         <h2>Google Drive</h2>
@@ -313,18 +344,28 @@ export function Backup({ items, lists, busy, onBack, onBusyChange, onRestored }:
             <strong>{account}</strong><p>{t('syncHelp')}</p>
             <button className="primary-button" disabled={busy || !!progress} onClick={() => void transfer('sync')}>{t('syncDrive')}</button>
             <p>{t('driveRestoreHelp')}</p>
-            {copies.length ? <label>{t('driveCopies')}<select value={selected} onChange={event => setSelected(event.target.value)}>
-              {copies.map(copy => <option key={copy.id} value={copy.id}>{new Date(copy.createdTime).toLocaleString()} · {megabytes(Number(copy.size))} MB</option>)}
+            {copies.length ? <label>{t('driveCopies')}<select value={selected}
+              onChange={event => { setSelected(event.target.value); setConfirmDelete(false) }}>
+              {copies.map(copy => <option key={copy.id} value={copy.id}>{new Date(copy.createdTime).toLocaleString()} · {megabytes(copy.size)} MB
+                {copy.parts.length > 1 ? ` · ${t('driveCopyParts', { parts: copy.parts.length })}` : ''}</option>)}
             </select></label> : <p>{t('driveEmpty')}</p>}
+            {confirmDelete && <p className="notice">{t('driveDeleteWarning')}</p>}
             <div className="library-actions">
               <button className="primary-button" disabled={busy || !!progress || !items.length} onClick={() => void transfer('save')}>{t('driveSave')}</button>
               <button className="plain-button" disabled={busy || !!progress || !selected} onClick={() => void transfer('restore')}>{t('driveLoad')}</button>
+              <button className="plain-button" disabled={busy || !!progress || !selected}
+                onClick={() => confirmDelete ? void transfer('delete') : setConfirmDelete(true)}>
+                {t(confirmDelete ? 'driveDeleteConfirm' : 'driveDelete')}
+              </button>
+              {confirmDelete && <button className="plain-button" onClick={() => setConfirmDelete(false)}>{t('cancel')}</button>}
               <button className="plain-button" disabled={busy || !!progress} onClick={() => {
                 drive.disconnect(); setAccount(''); setSynced(false); setDrive(undefined); setCopies([]); setSelected(''); setSaved(false)
+                setDeleted(false); setConfirmDelete(false)
               }}>{t('driveOff')}</button>
             </div>
             {synced && <p role="status">{t('syncDone')}</p>}
             {saved && !synced && <p role="status">{t('driveReady')}</p>}
+            {deleted && <p role="status">{t('driveDeleted')}</p>}
           </>}
         </>}
       </div>
