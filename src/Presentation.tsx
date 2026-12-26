@@ -41,7 +41,8 @@ export function Presentation({ children }: { children: ReactNode }) {
       <div className="preview-stage" key={index} aria-hidden="true">
         {index === 2 ? <div className="preview-lyrics">
           <div style={{ transform: 'translateY(' + (-step * 1.65) + 'em)' }}>
-            {lines.map((line, i) => <div key={line} className={i === step ? 'singing' : ''}>{line}</div>)}
+            {lines.map((line, i) => <div key={line}
+              className={i === step ? 'singing' : Math.abs(i - step) === 1 ? 'near' : 'far'}>{line}</div>)}
           </div>
         </div> : <div className={index === 0 ? 'music-paper' : 'music-paper measure-preview'}>
           <img key={index === 0 ? step : 0} src={'/demo/marea-' + (index === 0 ? step + 1 : 1) + '.png'} alt="" />

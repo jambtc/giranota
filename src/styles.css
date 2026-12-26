@@ -374,8 +374,12 @@ button:disabled { cursor: default; opacity: .44; }
 .measure-preview::before { content: ''; position: absolute; inset: 0 0 88.5%; background: #fffdf6; z-index: 1; }
 .measure-preview::after { content: ''; position: absolute; inset: 30% 0 0; background: #fffdf6; }
 .measure-preview span { position: absolute; top: 12.5%; height: 15%; background: #9cce6e80; mix-blend-mode: multiply; border-left: 3px solid #467345; transition: left .3s ease, width .3s ease; }
-.preview-lyrics { position: absolute; inset: 0; font: bold clamp(1rem, 4.1vw, 2.25rem)/1.65 Georgia, serif; color: #d3e2d4a3; mask-image: linear-gradient(transparent, black 27% 73%, transparent); }
+/* Lines fade by distance from the sung one: no mask, which some browsers paint as an empty box. */
+.preview-lyrics { position: absolute; inset: 0; font: bold clamp(1rem, 4.1vw, 2.25rem)/1.65 Georgia, serif; color: #d3e2d4; }
 .preview-lyrics > div { position: relative; top: calc(50% - .825em); transition: transform .42s ease; }
+.preview-lyrics > div > div { transition: opacity .42s ease, color .42s ease; }
+.preview-lyrics .near { opacity: .64; }
+.preview-lyrics .far { opacity: .2; }
 .singing { color: #ffda9d; }
 .preview-caption { padding: .95rem 1.5rem; display: flex; align-items: baseline; justify-content: space-between; gap: .4rem; flex-wrap: wrap; background: #15362c; }
 .preview-caption strong { font: bold clamp(1rem, 2.6vw, 1.35rem) Georgia, serif; }
