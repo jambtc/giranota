@@ -1,5 +1,13 @@
 import { expect, test } from '@playwright/test'
 
+test('privacy notice opened from a .html link', async ({ page }) => {
+  await page.goto('/privacy.html')
+  await expect(page.getByRole('heading', { name: 'Informativa sulla privacy' })).toBeVisible()
+  await expect(page.locator('.presentation')).toHaveCount(0)
+  expect(new URL(page.url()).pathname).toBe('/privacy')
+  await expect(page).toHaveTitle(/Informativa sulla privacy/)
+})
+
 for (const [locale, title] of [['it-IT', 'Informativa sulla privacy'], ['en-US', 'Privacy notice']]) {
   test('public and offline privacy page in ' + locale, async ({ page, context }) => {
     await page.setViewportSize({ width: 360, height: 740 })

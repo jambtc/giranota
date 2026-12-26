@@ -1,0 +1,10 @@
+# Cloudflare static assets: security headers for every file of the app.
+# CSP: own origin, plus only what the app calls on request: Google sign-in and Drive (backup),
+# YouTube and Spotify players and their oEmbed titles. pdf.js decodes with WebAssembly; React,
+# OpenSheetMusicDisplay and VexFlow set inline style attributes.
+/*
+  Strict-Transport-Security: max-age=63072000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self' https://www.googleapis.com https://accounts.google.com/gsi/ https://www.youtube.com/oembed https://open.spotify.com/oembed; frame-src https://accounts.google.com https://www.youtube-nocookie.com https://open.spotify.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
