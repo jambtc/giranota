@@ -85,6 +85,8 @@ function App() {
   const [queue, setQueue] = useState<{ id: string; index: number }>()
   const [library, setLibrary] = useState<LibraryScore[]>([])
   const [busy, setBusy] = useState(true)
+  // The sample button says what is happening while the PDF downloads and opens.
+  const [openingDemo, setOpeningDemo] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [saved, setSaved] = useState(false)
@@ -561,11 +563,15 @@ function App() {
             setNotice('')
             requestAnimationFrame(() => window.scrollTo(0, backupScroll.current))
           }} items={library} lists={setlists} busy={busy} onBusyChange={setBusy} onRestored={restored} />}
-          emptyActions={<button type="button" className="plain-button" disabled={busy} onClick={() => void load(async () => {
-            const response = await fetch('/demo/marea.pdf')
-            if (!response.ok) throw new Error('Sample could not be loaded')
-            return { name: t('sample'), blob: await response.blob() }
-          })}>{t('demo')}</button>} />
+          emptyActions={<span aria-live="polite"><button type="button" className="plain-button" disabled={busy}
+            aria-busy={openingDemo} onClick={() => {
+              setOpeningDemo(true)
+              void load(async () => {
+                const response = await fetch('/demo/marea.pdf')
+                if (!response.ok) throw new Error('Sample could not be loaded')
+                return { name: t('sample'), blob: await response.blob() }
+              }).finally(() => setOpeningDemo(false))
+            }}>{openingDemo ? t('loading') : t('demo')}</button></span>} />
       )}
     </main>
   )
