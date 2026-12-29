@@ -16,9 +16,43 @@
       content="Leggio digitale per musicisti: spartiti PDF e MusicXML, girapagina con pedale o timer, audio MIDI, scalette. Funziona anche offline e si installa come app."
     />
     <link rel="canonical" href="https://giranota.jamprojects.it/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="GiraNota" />
+    <meta property="og:locale" content="it_IT" />
+    <meta property="og:url" content="https://giranota.jamprojects.it/" />
+    <meta property="og:title" content="GiraNota — leggio digitale per musicisti" />
+    <meta
+      property="og:description"
+      content="Leggio digitale per musicisti: spartiti PDF e MusicXML, girapagina con pedale o timer, audio MIDI, scalette. Funziona anche offline e si installa come app."
+    />
+    <meta property="og:image" content="https://giranota.jamprojects.it/icons/giranota-512.png" />
+    <meta property="og:image:width" content="512" />
+    <meta property="og:image:height" content="512" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "GiraNota",
+        "url": "https://giranota.jamprojects.it/",
+        "description": "Leggio digitale per musicisti: spartiti PDF e MusicXML, girapagina con pedale o timer, audio MIDI, scalette. Funziona anche offline e si installa come app.",
+        "applicationCategory": "MultimediaApplication",
+        "operatingSystem": "Web",
+        "inLanguage": ["it", "en"],
+        "image": "https://giranota.jamprojects.it/icons/giranota-512.png",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" }
+      }
+    </script>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Shown until the app starts, for readers and search engines without JavaScript. Same texts as the app. -->
+    <div id="root"><section class="presentation">
+      <h1>La tua musica sul leggio.</h1>
+      <p class="intro">Gira le pagine a mani libere, segui la battuta o canta con il testo a tempo.</p>
+      <footer class="app-info">
+        <p>GiraNota è un leggio digitale. Leggi spartiti PDF e MXL, gira le pagine a tempo, segui i testi MIDI e KAR e organizza scalette anche offline. Puoi usare Google Drive per salvare il repertorio e trasferirlo tra dispositivi.</p>
+        <a href="/privacy">Informativa sulla privacy</a>
+      </footer>
+    </section></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
